@@ -53,5 +53,11 @@
     <ClInclude Include="src\Graphics\Primitives.h">
       <Filter>头文件</Filter>
     </ClInclude>
+    <ClInclude Include="src\Game\Camera.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="src\Game\Collision.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
   </ItemGroup>
 </Project>
