@@ -1,4 +1,4 @@
-// Debug AABB wireframe vertex shader 
+// Debug AABB wireframe vertex shader
 // AABB 调试线框顶点着色器
 
 cbuffer lineVSBuffer : register(b0)

@@ -163,7 +163,7 @@ bool Core::init(HWND hwnd, int _width, int _height)
 
 
 
-// Root signature & 4 static samplers 
+// Root signature and four static samplers
 // 全局根签名与 4 个静态采样器
 bool Core::createRootSignature()
 {
@@ -220,7 +220,7 @@ bool Core::createRootSignature()
     return SUCCEEDED(hr);
 }
 
-// Per-frame command list & render pass lifecycle 
+// Per-frame command list and render pass
 // 每帧命令列表与渲染生命周期
 
 void Core::resetCommandList() { unsigned int i = frameIndex(); graphicsCommandAllocator[i]->Reset(); graphicsCommandList[i]->Reset(graphicsCommandAllocator[i], NULL); }

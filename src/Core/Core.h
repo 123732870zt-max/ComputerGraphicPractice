@@ -1,5 +1,6 @@
 #pragma once
-// DirectX 12 
+// DirectX 12 headers
+// DirectX 12 头文件
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -10,7 +11,8 @@
 #include <string>
 
 
-// Record D3D12 resource state
+// Record resource state transitions
+// 记录资源状态转换
 
 class Barrier
 {
@@ -26,7 +28,8 @@ public:
 };
 
 
-// CPU-GPU 
+// CPU-GPU fence synchronization
+// 通过围栏同步 CPU 和 GPU
 
 class GPUFence
 {

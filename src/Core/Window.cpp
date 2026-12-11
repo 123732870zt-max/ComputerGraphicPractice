@@ -4,7 +4,8 @@
 
 Window* window = nullptr;
 
-// Win32 callback
+// Win32 window procedure
+// 处理 Win32 窗口消息
 static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     if (!window) return DefWindowProcA(hwnd, msg, wp, lp);
