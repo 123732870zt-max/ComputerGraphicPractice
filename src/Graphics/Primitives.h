@@ -5,6 +5,7 @@
 
 #include "Graphics/Mesh.h"
 #include "Graphics/Shader.h"
+#include "Game/Collision.h"
 #include <cmath>
 #include <vector>
 
@@ -137,6 +138,19 @@ public:
         return true;
     }
 
+    void drawBox(Core* core, ShaderManager& shaders, const AABB& box, const Matrix& vp, const Vec4& color) const
+    {
+        Matrix w = Matrix::translation(box.center()) * Matrix::scaling(box.size() + Vec3(0.008f, 0.008f, 0.008f));
+        shaders.updateConstantVS("DebugLine", "lineVSBuffer", "W", &w);
+        shaders.updateConstantVS("DebugLine", "lineVSBuffer", "VP", &vp);
+        shaders.updateConstantPS("DebugLine", "linePSBuffer", "lineColor", &color);
+        shaders.apply(core, "DebugLine");
+        auto* cmd = core->getCommandList();
+        cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_LINELIST);
+        cmd->IASetVertexBuffers(0, 1, &vbView);
+        cmd->IASetIndexBuffer(&ibView);
+        cmd->DrawIndexedInstanced(24, 1, 0, 0, 0);
+    }
 
     void release() { if (vb) { vb->Release(); vb = nullptr; } if (ib) { ib->Release(); ib = nullptr; } }
 };
