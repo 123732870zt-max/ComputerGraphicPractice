@@ -11,8 +11,18 @@
 #include <cmath>
 #include <string>
 #include <unordered_map>
+#include "Game/Level.h"
+#include <vector>
 
-
+struct RuntimeProp
+{
+    bool isSphere;
+    Matrix world;
+    AABB box;
+    Vec4 col;
+    std::string mat;
+    float uv, spec;
+};
 int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
 {
     const int width = 1280;
@@ -49,14 +59,14 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
         VertexLayoutCache::getStaticLayout(), PSOMode::Opaque))
         return 3;
 
-    Plane ground;
-    Cube cube;
-    Sphere sphere;
-    if (!ground.init(&core, 12.0f, 12.0f, 4.0f) || !cube.init(&core, 0.8f) || !sphere.init(&core, 20, 28, 0.65f))
-    {
-        core.shutdown();
-        return 1;
-    }
+    // Create the shared unit cube and sphere
+    // 创建共用的单位立方体和单位球体
+    Cube unitCube;
+    Sphere smoothSphere;
+
+    if (!unitCube.init(&core) || !smoothSphere.init(&core))
+        return 5;
+
 
     // Load line shaders and initialize the collision wireframe
     // 加载线框着色器并初始化碰撞线框
@@ -117,6 +127,11 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
         !loadMat("relic_carved",
             "assets/textures/relic_carved_albedo.png",
             "assets/textures/relic_carved_normal.png") ||
+     // Load the forest floor textures
+     // 加载林地的贴图
+        !loadMat("forest_floor",
+            "assets/textures/forest_floor_albedo.png",
+            "assets/textures/forest_floor_normal.png") ||
 
         !loadMat("plain_white", nullptr, nullptr))
     {
@@ -137,27 +152,24 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
         };
 
 
-    // Set arena bounds and register obstacle colliders
-    // 设置场地边界并注册障碍物碰撞盒
+    // Store the level
+    // 保存关卡
+    LevelData level;
+    Plane forestPlane, courtyardPlane;
+    std::vector<RuntimeProp> props;
     CollisionWorld collision;
-    collision.setArenaBounds(-12.0f, 12.0f, -12.0f, 12.0f);
-
-    collision.addCollider(
-        AABB({ -6.15f, 0.0f, -6.15f }, { -4.85f, 4.0f, -4.85f }), "Pillar_SW");
-    collision.addCollider(
-        AABB({ 4.85f, 0.0f, -6.15f }, { 6.15f, 4.0f, -4.85f }), "Pillar_SE");
-    collision.addCollider(
-        AABB({ -6.15f, 0.0f,  4.85f }, { -4.85f, 4.0f,  6.15f }), "Pillar_NW");
-    collision.addCollider(
-        AABB({ 4.85f, 0.0f,  4.85f }, { 6.15f, 4.0f,  6.15f }), "Pillar_NE");
-
-    collision.addCollider(
-        AABB({ -1.8f, 0.0f, -1.8f }, { 1.8f, 0.8f, 1.8f }), "CentralPedestal");
-
-
-    // Camera and keyboard state
-    // 相机与按键状态
     Camera camera;
+    std::string err;
+
+    const AABB cubeBox(
+        unitCube.mesh.boundsMin,
+        unitCube.mesh.boundsMax);
+
+    const AABB sphereBox(
+        smoothSphere.mesh.boundsMin,
+        smoothSphere.mesh.boundsMax);
+
+
     bool showWire = false;
     bool prevKey[256] = {};
     bool useNormal = true, usePOM = true, useMips = true;
@@ -170,6 +182,75 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
             prevKey[vk] = down;
             return newlyPressed;
         };
+
+    // Rebuild the scene and reset the player
+    // 加载关卡时重建场景并重置玩家出生点
+
+    auto loadLevel = [&](const std::string& path) -> bool
+        {
+            core.flushGraphicsQueue();
+
+            LevelData parsed;
+
+            if (!LevelLoader::loadFromFile(path, parsed, &err))
+                return false;
+
+            level = parsed;
+
+            if (!forestPlane.init(&core,
+                level.forestFloorHalfW,
+                level.forestFloorHalfD,
+                level.forestFloorUV) ||
+                !courtyardPlane.init(&core,
+                    level.courtyardHalfW,
+                    level.courtyardHalfD,
+                    level.courtyardUV))
+                return false;
+
+            props.clear();
+            collision.clear();
+
+            collision.setArenaBounds(
+                level.arenaMinX,
+                level.arenaMaxX,
+                level.arenaMinZ,
+                level.arenaMaxZ);
+
+            for (const auto& pd : level.props)
+            {
+                bool sph = (pd.shape == "sphere");
+
+                Matrix w = pd.buildWorldMatrix();
+
+                AABB wb = AABB::transformByMatrix(
+                    sph ? sphereBox : cubeBox, w);
+
+                props.push_back({
+                    sph,
+                    w,
+                    wb,
+                    { pd.tint, pd.specPower },
+                    pd.materialName,
+                    pd.uvScale,
+                    pd.specStrength
+                    });
+
+                if (pd.collide)
+                    collision.addCollider(wb, pd.tag);
+            }
+
+            camera.setSpawn(
+                level.playerSpawnPos,
+                level.playerSpawnYaw,
+                level.playerSpawnPitch);
+
+            return true;
+        };
+
+    if (!loadLevel("levels/level1.lvl"))
+        return 6;
+
+
 
     Matrix proj = Matrix::perspective(0.1f, 200.0f, (float)width / (float)height, 58.0f);
     float simTime = 0.0f;
@@ -207,6 +288,16 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
 
         if (win.isKeyDown('3'))
             mode = 2;
+
+        // Reload level one with F7 and level two with F8
+        // 按 F7 重载第一关，按 F8 重载第二关
+        if (pressed(VK_F7))
+            loadLevel("levels/level1.lvl");
+
+        if (pressed(VK_F8))
+            loadLevel("levels/level2.lvl");
+
+
         camera.update(win, collision, dt);
 
         const Matrix view = camera.getViewMatrix(&collision);
@@ -218,23 +309,34 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
 
         const Vec3 camPos = camera.getCameraPosition(&collision);
 
+
+        const Matrix heroW =
+            Matrix::translation(level.heroRelicPos)
+            * Matrix::rotationY(
+                simTime * level.heroRelicSpinSpeed)
+            * Matrix::rotationX(0.32f)
+            * Matrix::scaling(level.heroRelicScale);
+
         const Vec4 ptPos(
-            std::cos(simTime * 0.9f) * 2.0f,
-            2.9f,
-            -1.2f + std::sin(simTime * 0.9f) * 2.0f,
-            13.0f);
+            level.pointLightBasePos.x
+            + std::cos(simTime * 0.9f) * 2.0f,
+            level.pointLightBasePos.y,
+            level.pointLightBasePos.z
+            + std::sin(simTime * 0.9f) * 2.0f,
+            level.pointLightRadius);
 
         const Vec4 sunDirP(
-            0.72f, 0.56f, -0.40f, (float)mode);
+            level.sunDir, (float)mode);
 
         const Vec4 sunColP(
-            3.40f, 3.15f, 2.80f, useMips ? 1.0f : 0.0f);
+            level.sunColor, useMips ? 1.0f : 0.0f);
 
         const Vec4 ambColP(
-            0.24f, 0.28f, 0.34f, 1.0f);
+            level.ambientSky, 1.0f);
 
         const Vec4 ptColP(
-            1.0f, 0.62f, 0.28f, 1.0f);
+            level.pointLightColor, 1.0f);
+
 
         const Matrix lightVP = Matrix::Identity();
 
@@ -244,7 +346,13 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
             1.0f / 2048.0f,
             usePOM ? 0.024f : 0.0f);
 
-        core.beginFrame(0.11f, 0.24f, 0.44f, 1.0f);
+        core.beginFrame(
+            level.clearColor.x,
+            level.clearColor.y,
+            level.clearColor.z,
+            1.0f);
+
+
         core.beginRenderPass();
 
         shaders.updateTexturePS(
@@ -270,11 +378,15 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
             {
                 Vec4 cp(camPos, uv);
 
+         // Pass the level point light intensity to the shader
+         // 向着色器传入关卡点光源强度
                 Vec4 lp(
                     useNormal ? 1.0f : 0.0f,
                     spec,
                     nrmStr,
-                    12.0f);
+                    level.pointLightIntensity);
+
+
 
                 shaders.updateTexturePS(
                     &core, sh, "albedoTex", mat.heapOffset);
@@ -337,89 +449,67 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
 
 
         drawStatic(
-            ground.mesh,
+            forestPlane.mesh,
+            Matrix::translation({ 0, -0.02f, 0 }),
+            { 0.95f, 0.98f, 0.92f, 16 },
+            getMat(level.forestFloorMat),
+            1, 0.18f);
+
+        drawStatic(
+            courtyardPlane.mesh,
             Matrix::Identity(),
             { 1, 1, 1, 32 },
-            getMat("courtyard_stone"),
+            getMat(level.courtyardMat),
             1, 0.45f, 1.15f);
 
-        Matrix cubeW =
-            Matrix::translation(Vec3(0.0f, 2.05f, 0.0f))
-            * Matrix::rotationY(simTime)
-            * Matrix::rotationX(0.35f);
-
-        drawStatic(
-            cube.mesh,
-            cubeW,
-            { 1, 0.96f, 0.92f, 56 },
-            getMat("relic_carved"),
-            1, 0.70f, 1.25f);
-
-        Matrix sphereW =
-            Matrix::translation(Vec3(
-                std::cos(simTime * 1.3f) * 2.6f,
-                1.5f,
-                std::sin(simTime * 1.3f) * 2.6f));
-
-        drawStatic(
-            sphere.mesh,
-            sphereW,
-            { 0.65f, 0.88f, 1.0f, 64 },
-            getMat("relic_carved"),
-            2, 0.65f, 1.15f);
-
-
-
-        // Draw the brick pillars, stone pedestal and player
-        // 绘制砖柱、石质基座与玩家
-        for (const auto& c : collision.colliders)
+        for (const auto& p : props)
         {
-            const AABB& box = c.worldBox;
-
-            Matrix world = Matrix::translation(box.center())
-                * Matrix::scaling(box.size() / 1.6f);
-
-            if (c.tag == "CentralPedestal")
-            {
-                drawStatic(
-                    cube.mesh,
-                    world,
-                    { 0.95f, 0.92f, 0.88f, 24 },
-                    getMat("courtyard_stone"),
-                    1, 0.35f, 1.15f);
-            }
-            else
-            {
-                drawStatic(
-                    cube.mesh,
-                    world,
-                    { 1, 0.98f, 0.95f, 28 },
-                    getMat("ruin_brick"),
-                    1, 0.35f, 1.15f);
-            }
+            drawStatic(
+                p.isSphere ? smoothSphere.mesh : unitCube.mesh,
+                p.world,
+                p.col,
+                getMat(p.mat),
+                p.uv,
+                p.spec,
+                1.15f);
         }
 
+        drawStatic(
+            unitCube.mesh,
+            heroW,
+            { 1, 0.96f, 0.92f, 56 },
+            getMat(level.heroRelicMat),
+            1, 0.70f, 1.25f);
+
+        drawStatic(
+            smoothSphere.mesh,
+            Matrix::translation(ptPos.xyz())
+            * Matrix::scaling(0.16f),
+            { level.pointLightColor * 1.8f, 16 },
+            getMat("plain_white"),
+            1, 0, 0);
+
+
+        // Draw the third-person player 
+        // 绘制第三人称玩家
         if (camera.thirdPerson)
         {
-            Matrix playerW =
-                Matrix::translation(camera.playerPos + Vec3(0, 0.72f, 0))
-                * Matrix::rotationY(camera.yaw)
-                * Matrix::scaling(Vec3(0.72f, 1.44f, 0.56f) / 1.6f);
-
             drawStatic(
-                cube.mesh,
-                playerW,
+                unitCube.mesh,
+                Matrix::translation(
+                    camera.playerPos + Vec3(0, 0.72f, 0))
+                * Matrix::rotationY(camera.yaw)
+                * Matrix::scaling({ 0.36f, 0.72f, 0.28f }),
                 { 0.18f, 0.46f, 0.85f, 32 },
                 getMat("plain_white"),
                 1, 0.35f, 0);
 
-            Matrix headW =
-                Matrix::translation(camera.playerPos + Vec3(0, 1.58f, 0))
-                * Matrix::scaling(0.22f / 0.65f);
-
             drawStatic(
-                sphere.mesh,
-                headW,
+                smoothSphere.mesh,
+                Matrix::translation(
+                    camera.playerPos + Vec3(0, 1.58f, 0))
+                * Matrix::rotationY(camera.yaw)
+                * Matrix::scaling(0.22f),
                 { 0.92f, 0.76f, 0.62f, 24 },
                 getMat("plain_white"),
                 1, 0.25f, 0);
@@ -455,12 +545,18 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
 
     core.flushGraphicsQueue();
     wireBox.release();
-    ground.release();
-    cube.release();
-    sphere.release();
+
+    // Release both shared meshes and both floors
+    // 释放两个共用网格和两层地面
+
+    smoothSphere.release();
+    unitCube.release();
+    courtyardPlane.release();
+    forestPlane.release();
 
     // Release textures after GPU completion
     // 等待 GPU 完成后释放纹理
+
     textures.release();
     psos.release();
     shaders.release();

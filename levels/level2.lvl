@@ -1,0 +1,57 @@
+CGL_LEVEL_V1
+
+# Dusk monolith clearing
+# 黄昏巨石空地
+
+NAME Dusk_Monolith_Clearing
+SKY_TEXTURE sky_dusk
+CLEAR_COLOR 0.18 0.11 0.22
+SKY_ZENITH 0.16 0.14 0.38
+SKY_HORIZON 0.94 0.52 0.34
+SUN_DIR -0.84 0.32 0.44
+SUN_COLOR 3.80 1.95 1.05
+AMBIENT_SKY 0.24 0.18 0.28
+AMBIENT_GND 0.07 0.04 0.04
+POINT_LIGHT 0.0 3.0 -0.5 0.32 0.85 1.00 18.0 18.0
+ARENA_BOUNDS -32.0 32.0 -32.0 32.0
+PLAYER_SPAWN 0.0 0.0 -11.5 0.0 -0.07
+
+FOREST_FLOOR 40.0 40.0 20.0 forest_floor
+COURTYARD 11.5 11.5 7.0 courtyard_stone
+
+PROP cube 0.0 0.50 0.0 0 45 0 2.10 0.50 2.10 courtyard_stone 1.5 32.0 0.45 0.85 0.88 0.96 1 OctagonDais
+PROP cube -6.2 2.60 -4.8 0 22 0 0.75 2.60 0.75 ruin_brick 1.2 28.0 0.40 0.95 0.84 0.78 1 Monolith_SW
+PROP cube 6.2 2.60 -4.8 0 -22 0 0.75 2.60 0.75 ruin_brick 1.2 28.0 0.40 0.95 0.84 0.78 1 Monolith_SE
+PROP cube -6.8 2.90 4.2 0 -15 0 0.80 2.90 0.80 ruin_brick 1.2 28.0 0.40 0.95 0.84 0.78 1 Monolith_NW
+PROP cube 6.8 2.90 4.2 0 15 0 0.80 2.90 0.80 ruin_brick 1.2 28.0 0.40 0.95 0.84 0.78 1 Monolith_NE
+PROP cube 0.0 1.40 7.5 0 0 0 4.20 1.40 0.55 ruin_brick 2.0 24.0 0.35 0.92 0.82 0.76 1 SanctuaryWall_North
+PROP cube -9.2 1.15 -0.8 0 8 0 0.50 1.15 2.80 courtyard_stone 1.5 22.0 0.35 0.86 0.84 0.90 1 RuinBarrier_W
+PROP cube 9.2 1.15 -0.8 0 -8 0 0.50 1.15 2.80 courtyard_stone 1.5 22.0 0.35 0.86 0.84 0.90 1 RuinBarrier_E
+PROP sphere -3.6 1.35 2.2 0 0 0 1.35 1.35 1.35 relic_carved 2.0 72.0 0.75 0.55 0.90 1.00 1 Orb_CyanWest
+PROP sphere 3.6 1.35 2.2 0 0 0 1.35 1.35 1.35 relic_carved 2.0 72.0 0.75 1.00 0.72 0.52 1 Orb_AmberEast
+
+HERO_RELIC 0.0 2.45 0.0 1.10 relic_carved 1.15
+WATER -2.4 0.11 -5.8 4.2 2.8
+
+STATIC_GEM assets/models/acacia_003/acacia_003.gem -8.4 0.0 8.2 20.0 0.011 1 DuskAcacia_NW
+STATIC_GEM assets/models/acacia_003/acacia_003.gem 8.4 0.0 8.2 -30.0 0.011 1 DuskAcacia_NE
+STATIC_GEM assets/models/Containers/Containers.gem 11.8 0.0 -7.2 -38.0 0.0046 1 OutpostContainers
+
+FOREST_MODEL assets/models/Trees/pine1.gem 0.0088
+INSTANCE_FOREST 520 77 -36.0 36.0 13.5 0.85 1.45
+
+GRASS_ZONE 160 360 123 11.2 29.0
+
+GRASS_TUFT -4.2 0.0 -6.4 1.20
+GRASS_TUFT -3.4 0.0 -7.2 1.05
+GRASS_TUFT 4.2 0.0 -6.4 1.18
+GRASS_TUFT 3.4 0.0 -7.2 1.08
+GRASS_TUFT -7.4 0.0 -3.2 1.25
+GRASS_TUFT 7.4 0.0 -3.2 1.25
+GRASS_TUFT -5.0 0.0 5.5 1.15
+GRASS_TUFT 5.0 0.0 5.5 1.15
+GRASS_TUFT -2.0 0.0 -8.2 1.10
+GRASS_TUFT 2.0 0.0 -8.2 1.10
+
+NPC_GEM trex -3.6 0.0 -2.2 158.0 0.0054 9.0 3.9 10.5 DuskTRex_West
+NPC_GEM trex 3.8 0.0 -2.8 198.0 0.0046 8.5 3.6 9.5 DuskTRex_East
