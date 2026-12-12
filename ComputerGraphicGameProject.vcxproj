@@ -146,6 +146,8 @@
     <ClInclude Include="src\Game\Level.h" />
     <ClInclude Include="src\Graphics\ConstantBuffer.h" />
     <ClInclude Include="src\Graphics\Mesh.h" />
+    <ClInclude Include="src\Graphics\InstancedMesh.h" />
+    <ClInclude Include="src\Graphics\GEMModels.h" />
     <ClInclude Include="src\Graphics\Primitives.h" />
     <ClInclude Include="src\Graphics\PSO.h" />
     <ClInclude Include="src\Graphics\Shader.h" />
