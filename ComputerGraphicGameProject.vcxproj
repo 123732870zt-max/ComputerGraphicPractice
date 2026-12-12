@@ -133,6 +133,7 @@
   <ItemGroup>
     <ClCompile Include="src\Core\Core.cpp" />
     <ClCompile Include="src\Core\Window.cpp" />
+    <ClCompile Include="src\Graphics\Texture.cpp" />
     <ClCompile Include="src\main.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -147,8 +148,15 @@
     <ClInclude Include="src\Graphics\Primitives.h" />
     <ClInclude Include="src\Graphics\PSO.h" />
     <ClInclude Include="src\Graphics\Shader.h" />
+    <ClInclude Include="src\Graphics\Texture.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <Target Name="CopyRuntimeFiles" AfterTargets="Build" Condition="'$(Platform)'=='x64'">
+    <ItemGroup>
+      <RuntimeFile Include="shaders\**\*.hlsl;shaders\**\*.hlsli;assets\**\*;levels\**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(RuntimeFile)" DestinationFiles="@(RuntimeFile->'$(OutDir)%(Identity)')" SkipUnchangedFiles="true" />
+  </Target>
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
 </Project>
