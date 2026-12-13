@@ -13,6 +13,17 @@
 #include <unordered_map>
 #include "Game/Level.h"
 #include <vector>
+#include "Graphics/InstancedMesh.h"
+#include "Graphics/GEMModels.h"
+#include <memory>
+#include <random>
+
+struct RuntimeGem
+{
+    StaticMesh* model;
+    Matrix world;
+    AABB box;
+};
 
 struct RuntimeProp
 {
@@ -58,6 +69,85 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
     if (!psos.createPSO(&core, "OpaqueLitNormal", lit->vs, lit->ps,
         VertexLayoutCache::getStaticLayout(), PSOMode::Opaque))
         return 3;
+
+    // Create static and instanced mesh pipelines
+    // 创建静态与实例化网格管线
+
+    const struct
+    {
+        const char* name, * vs, * ps;
+    } kShaders[] = {
+        {
+            "LitNormalAlphaTest",
+            "shaders/StaticVS.hlsl",
+            "shaders/LitNormalAlphaTestPS.hlsl"
+        },
+        {
+            "InstancedLit",
+            "shaders/InstancedVS.hlsl",
+            "shaders/LitNormalPS.hlsl"
+        },
+        {
+            "InstancedAlphaTest",
+            "shaders/InstancedVS.hlsl",
+            "shaders/LitNormalAlphaTestPS.hlsl"
+        }
+    };
+
+    for (const auto& s : kShaders)
+    {
+        if (!shaders.load(
+            &core, s.name, s.vs, s.ps, &shaderErr))
+        {
+            MessageBoxA(
+                win.hwnd,
+                shaderErr.c_str(),
+                "Shader Error",
+                MB_OK | MB_ICONERROR);
+
+            return 2;
+        }
+    }
+
+    const struct
+    {
+        const char* pso, * sh;
+        D3D12_INPUT_LAYOUT_DESC lay;
+        PSOMode mode;
+    } kPSOs[] = {
+        {
+            "StaticAlphaTest",
+            "LitNormalAlphaTest",
+            VertexLayoutCache::getStaticLayout(),
+            PSOMode::AlphaTest
+        },
+        {
+            "InstancedOpaque",
+            "InstancedLit",
+            VertexLayoutCache::getStaticInstancedLayout(),
+            PSOMode::Opaque
+        },
+        {
+            "InstancedAlphaTest",
+            "InstancedAlphaTest",
+            VertexLayoutCache::getStaticInstancedLayout(),
+            PSOMode::AlphaTest
+        }
+    };
+
+    for (const auto& p : kPSOs)
+    {
+        Shader* s = shaders.get(p.sh);
+
+        if (!psos.createPSO(
+            &core,
+            p.pso,
+            s->vs,
+            s->ps,
+            p.lay,
+            p.mode))
+            return 3;
+    }
 
     // Create the shared unit cube and sphere
     // 创建共用的单位立方体和单位球体
@@ -133,6 +223,10 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
             "assets/textures/forest_floor_albedo.png",
             "assets/textures/forest_floor_normal.png") ||
 
+        !loadMat("grass_alpha",
+            "assets/textures/grass_blades_rgba.png",
+            nullptr) ||
+
         !loadMat("plain_white", nullptr, nullptr))
     {
         if (shaderErr.empty())
@@ -151,6 +245,51 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
                 : materials.at("plain_white");
         };
 
+
+    // Cache meshes across level changes
+    // 切换关卡时复用网格
+
+    std::unordered_map<
+        std::string,
+        std::unique_ptr<StaticMesh>> gemCache;
+
+    auto getGem = [&](const std::string& p) -> StaticMesh*
+        {
+            if (p.empty())
+                return nullptr;
+
+            auto it = gemCache.find(p);
+
+            if (it != gemCache.end())
+                return it->second.get();
+
+            auto sm = std::make_unique<StaticMesh>();
+
+            if (!sm->load(&core, textures, p))
+                return nullptr;
+
+            StaticMesh* ptr = sm.get();
+
+            gemCache[p] = std::move(sm);
+
+            return ptr;
+        };
+
+    std::vector<RuntimeGem> gems;
+
+
+    GrassTuft grassTuft;
+
+    if (!grassTuft.init(&core))
+        return 5;
+
+    StaticMesh* forestModel = nullptr;
+
+    InstanceBuffer treeInst, grassInst;
+
+    bool useInst = true;
+
+    bool useCull = true;
 
     // Store the level
     // 保存关卡
@@ -239,6 +378,200 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
                     collision.addCollider(wb, pd.tag);
             }
 
+     // Place static models 
+     // 摆放静态模型
+
+            gems.clear();
+
+            for (const auto& sg : level.staticGems)
+            {
+                if (StaticMesh* m = getGem(sg.gemPath))
+                {
+                    Matrix w =
+                        Matrix::translation(sg.position)
+                        * Matrix::rotationY(
+                            sg.yawDeg * CGMath::DEG2RAD)
+                        * Matrix::scaling(sg.scale);
+
+                    gems.push_back({
+                        m,
+                        w,
+                        AABB::transformByMatrix(
+                            { m->boundsMin, m->boundsMax },
+                            w)
+                        });
+
+                    if (sg.collide)
+                    {
+                        collision.addCollider({
+                            {
+                                sg.position.x - 0.65f,
+                                0,
+                                sg.position.z - 0.65f
+                            },
+                            {
+                                sg.position.x + 0.65f,
+                                3.2f,
+                                sg.position.z + 0.65f
+                            }
+                            }, sg.tag);
+                    }
+                }
+            }
+
+            // Place pine trees
+            // 摆放松树
+
+            if ((forestModel = getGem(level.forestGemPath))
+                != nullptr)
+            {
+                std::vector<Matrix> mats;
+
+                std::mt19937 rng(level.forestSeed);
+
+                std::uniform_real_distribution<float>
+                    posD(level.forestMinXZ,
+                        level.forestMaxXZ),
+
+                    yawD(0, CGMath::TWO_PI),
+
+                    sclD(level.forestMinScale,
+                        level.forestMaxScale);
+
+                for (int t = 0;
+                    (int)mats.size() < level.forestCount
+                    && t < level.forestCount * 25;
+                    ++t)
+                {
+                    float x = posD(rng);
+                    float z = posD(rng);
+
+                    if (std::fabs(x) <
+                        level.forestExcludeHalfXZ &&
+                        std::fabs(z) <
+                        level.forestExcludeHalfXZ)
+                        continue;
+
+                    float s = sclD(rng);
+
+                    mats.push_back(
+                        Matrix::translation(
+                            { x, -0.02f, z })
+                        * Matrix::rotationY(yawD(rng))
+                        * Matrix::scaling(
+                            s * level.forestGemBaseScale));
+
+                    if (std::fabs(x) < 25 &&
+                        std::fabs(z) < 25)
+                    {
+                        float r = 0.42f * s;
+
+                        collision.addCollider({
+                            { x - r, 0, z - r },
+                            { x + r, 3.5f * s, z + r }
+                            }, "Tree");
+                    }
+                }
+
+                if (!treeInst.init(
+                    &core,
+                    mats,
+                    {
+                        forestModel->boundsMin,
+                        forestModel->boundsMax
+                    },
+                    0.55f))
+                    return false;
+            }
+            // Place grass
+            // 生成草丛
+
+            std::vector<Matrix> gMats;
+
+            std::mt19937 grng(level.grassSeed);
+
+            std::uniform_real_distribution<float>
+                yawD(0, CGMath::TWO_PI),
+
+                sclD(0.75f, 1.35f),
+
+                eD(-(level.grassBorderEdge + 3.0f),
+                    level.grassBorderEdge + 3.0f),
+
+                oD(-level.grassOuterRange,
+                    level.grassOuterRange);
+
+            for (int i = 0;
+                i < level.grassBorderCount;
+                ++i)
+            {
+                float j =
+                    (float)(grng() % 1000)
+                    / 1000.0f * 3.2f;
+
+                float x = eD(grng);
+                float z = eD(grng);
+
+                if (i % 4 == 0)
+                    z = level.grassBorderEdge + j;
+
+                else if (i % 4 == 1)
+                    z = -level.grassBorderEdge - j;
+
+                else if (i % 4 == 2)
+                    x = level.grassBorderEdge + j;
+
+                else
+                    x = -level.grassBorderEdge - j;
+
+                gMats.push_back(
+                    Matrix::translation(
+                        { x, -0.01f, z })
+                    * Matrix::rotationY(yawD(grng))
+                    * Matrix::scaling(sclD(grng)));
+            }
+
+            for (const auto& t : level.explicitTufts)
+            {
+                gMats.push_back(
+                    Matrix::translation(t.position)
+                    * Matrix::rotationY(yawD(grng))
+                    * Matrix::scaling(t.scale));
+            }
+
+            for (int t = 0, a = 0;
+                a < level.grassOuterCount
+                && t < level.grassOuterCount * 10;
+                ++t)
+            {
+                float x = oD(grng);
+                float z = oD(grng);
+
+                if (std::fabs(x) <
+                    level.grassBorderEdge + 0.3f &&
+                    std::fabs(z) <
+                    level.grassBorderEdge + 0.3f)
+                    continue;
+
+                gMats.push_back(
+                    Matrix::translation(
+                        { x, -0.02f, z })
+                    * Matrix::rotationY(yawD(grng))
+                    * Matrix::scaling(sclD(grng)));
+
+                ++a;
+            }
+
+            if (!grassInst.init(
+                &core,
+                gMats,
+                {
+                    grassTuft.mesh.boundsMin,
+                    grassTuft.mesh.boundsMax
+                },
+                0.40f))
+                return false;
+
             camera.setSpawn(
                 level.playerSpawnPos,
                 level.playerSpawnYaw,
@@ -303,6 +636,18 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
         const Matrix view = camera.getViewMatrix(&collision);
         const Matrix vp = proj * view;
 
+        // Toggle tree instancing
+        // 切换松树实例化
+
+        if (pressed(VK_F4))
+            useInst = !useInst;
+
+        if (pressed(VK_F10))
+            useCull = !useCull;
+
+        const Frustum frustum =
+            Frustum::fromViewProj(vp);
+
         // Update the lights and bind the scene pipeline
         // 更新光源并绑定场景管线
         simTime += dt;
@@ -358,6 +703,15 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
         shaders.updateTexturePS(
             &core, "LitNormal", "shadowMap",
             textures.defaultWhite->heapOffset);
+
+        // Update visible trees and grass
+        // 更新当前帧可见的松树与草丛
+
+        treeInst.updateFrustumCulling(
+            &core, frustum, useCull);
+
+        grassInst.updateFrustumCulling(
+            &core, frustum, useCull);
 
         psos.bind(&core, "OpaqueLitNormal");
 
@@ -464,6 +818,9 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
 
         for (const auto& p : props)
         {
+            if (useCull &&
+                !frustum.intersectsAABB(p.box))
+                continue;
             drawStatic(
                 p.isSphere ? smoothSphere.mesh : unitCube.mesh,
                 p.world,
@@ -515,6 +872,286 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
                 1, 0.25f, 0);
         }
 
+        for (const auto& g : gems)
+        {
+            if (!useCull ||
+                frustum.intersectsAABB(g.box))
+            {
+                for (const auto& s : g.model->submeshes)
+                {
+                    if (!s.isAlphaTested)
+                    {
+                        drawStatic(
+                            *s.mesh,
+                            g.world,
+                            { 1, 1, 1, 24 },
+                            s.material,
+                            1,
+                            0.25f,
+                            1.10f);
+                    }
+                }
+            }
+        }
+
+        bool anyStaticAlpha = false;
+
+        for (const auto& g : gems)
+        {
+            for (const auto& s : g.model->submeshes)
+            {
+                if (s.isAlphaTested)
+                    anyStaticAlpha = true;
+            }
+        }
+
+        if (anyStaticAlpha)
+        {
+            psos.bind(&core, "StaticAlphaTest");
+
+            shaders.updateConstantVS(
+                "LitNormalAlphaTest",
+                "staticMeshBuffer",
+                "VP",
+                &vp);
+
+            for (const auto& g : gems)
+            {
+                if (!useCull ||
+                    frustum.intersectsAABB(g.box))
+                {
+                    for (const auto& s : g.model->submeshes)
+                    {
+                        if (s.isAlphaTested)
+                        {
+                            Matrix invT =
+                                g.world.invert().transpose();
+
+                            shaders.updateConstantVS(
+                                "LitNormalAlphaTest",
+                                "staticMeshBuffer",
+                                "W",
+                                &g.world);
+
+                            shaders.updateConstantVS(
+                                "LitNormalAlphaTest",
+                                "staticMeshBuffer",
+                                "W_InvTranspose",
+                                &invT);
+
+                            setLit(
+                                "LitNormalAlphaTest",
+                                s.material,
+                                { 1, 1, 1, 24 },
+                                1,
+                                0.15f,
+                                1.0f);
+
+                            shaders.apply(
+                                &core,
+                                "LitNormalAlphaTest");
+
+                            s.mesh->draw(&core);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Draw trunks in batches or draw each tree separately
+        // 批量绘制树干或逐棵绘制松树
+
+        if (forestModel && useInst)
+        {
+            psos.bind(&core, "InstancedOpaque");
+
+            shaders.updateConstantVS(
+                "InstancedLit",
+                "instancedVSBuffer",
+                "VP",
+                &vp);
+
+            Vec4 nw(simTime, 0, 1.6f, 2.0f);
+
+            for (const auto& s : forestModel->submeshes)
+            {
+                if (s.isAlphaTested)
+                    continue;
+
+                shaders.updateConstantVS(
+                    "InstancedLit",
+                    "instancedVSBuffer",
+                    "windParams",
+                    &nw);
+
+                setLit(
+                    "InstancedLit",
+                    s.material,
+                    { 1, 1, 1, 20 },
+                    1,
+                    0.18f,
+                    1.15f);
+
+                shaders.apply(
+                    &core,
+                    "InstancedLit");
+
+                treeInst.drawInstanced(
+                    &core,
+                    *s.mesh);
+            }
+        }
+        else if (forestModel)
+        {
+            psos.bind(&core, "OpaqueLitNormal");
+
+            for (const auto& s : forestModel->submeshes)
+            {
+                if (s.isAlphaTested)
+                    continue;
+
+                for (unsigned int i :
+                treeInst.visibleIndices)
+                {
+                    drawStatic(
+                        *s.mesh,
+                        treeInst.transforms[i],
+                        { 1, 1, 1, 20 },
+                        s.material,
+                        1,
+                        0.18f,
+                        1.15f);
+                }
+            }
+
+            psos.bind(&core, "StaticAlphaTest");
+
+            shaders.updateConstantVS(
+                "LitNormalAlphaTest",
+                "staticMeshBuffer",
+                "VP",
+                &vp);
+
+            for (const auto& s : forestModel->submeshes)
+            {
+                if (!s.isAlphaTested)
+                    continue;
+
+                setLit(
+                    "LitNormalAlphaTest",
+                    s.material,
+                    { 1.02f, 1.06f, 0.98f, 24 },
+                    1,
+                    0.15f,
+                    1.0f);
+
+                for (unsigned int i :
+                treeInst.visibleIndices)
+                {
+                    Matrix w =
+                        treeInst.transforms[i];
+
+                    Matrix invT =
+                        w.invert().transpose();
+
+                    shaders.updateConstantVS(
+                        "LitNormalAlphaTest",
+                        "staticMeshBuffer",
+                        "W",
+                        &w);
+
+                    shaders.updateConstantVS(
+                        "LitNormalAlphaTest",
+                        "staticMeshBuffer",
+                        "W_InvTranspose",
+                        &invT);
+
+                    shaders.apply(
+                        &core,
+                        "LitNormalAlphaTest");
+
+                    s.mesh->draw(&core);
+                }
+            }
+        }
+
+        // Animate pine foliage and grass
+        // 动画化松针与草叶风摆
+
+        psos.bind(&core, "InstancedAlphaTest");
+
+        shaders.updateConstantVS(
+            "InstancedAlphaTest",
+            "instancedVSBuffer",
+            "VP",
+            &vp);
+
+        if (forestModel && useInst)
+        {
+            Vec4 tw(
+                simTime,
+                0.14f,
+                1.55f,
+                1.2f);
+
+            for (const auto& s : forestModel->submeshes)
+            {
+                if (!s.isAlphaTested)
+                    continue;
+
+                shaders.updateConstantVS(
+                    "InstancedAlphaTest",
+                    "instancedVSBuffer",
+                    "windParams",
+                    &tw);
+
+                setLit(
+                    "InstancedAlphaTest",
+                    s.material,
+                    { 1.02f, 1.06f, 0.98f, 24 },
+                    1,
+                    0.15f,
+                    1.0f);
+
+                shaders.apply(
+                    &core,
+                    "InstancedAlphaTest");
+
+                treeInst.drawInstanced(
+                    &core,
+                    *s.mesh);
+            }
+        }
+
+        {
+            Vec4 gw(
+                simTime,
+                0.24f,
+                2.35f,
+                -1.0f);
+
+            shaders.updateConstantVS(
+                "InstancedAlphaTest",
+                "instancedVSBuffer",
+                "windParams",
+                &gw);
+
+            setLit(
+                "InstancedAlphaTest",
+                getMat("grass_alpha"),
+                { 1.00f, 1.04f, 0.94f, 16 },
+                1,
+                0.10f,
+                1.0f);
+
+            shaders.apply(
+                &core,
+                "InstancedAlphaTest");
+
+            grassInst.drawInstanced(
+                &core,
+                grassTuft.mesh);
+        }
 
         if (showWire)
         {
@@ -544,8 +1181,15 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
     // 等待 GPU 完成绘制并释放场景资源
 
     core.flushGraphicsQueue();
+    gemCache.clear();
     wireBox.release();
 
+    // Release instance buffers and the shared grass mesh
+    // 释放实例缓冲区和共享草丛网格
+
+    grassInst.release();
+    treeInst.release();
+    grassTuft.release();
     // Release both shared meshes and both floors
     // 释放两个共用网格和两层地面
 
