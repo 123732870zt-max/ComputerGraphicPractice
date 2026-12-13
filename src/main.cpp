@@ -622,7 +622,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
         if (win.isKeyDown('3'))
             mode = 2;
 
-        // Reload level one with F7 and level two with F8
+        // Reload level 1 with F7 and level 2 with F8
         // 按 F7 重载第一关，按 F8 重载第二关
         if (pressed(VK_F7))
             loadLevel("levels/level1.lvl");
