@@ -145,6 +145,7 @@
     <ClInclude Include="src\Game\Collision.h" />
     <ClInclude Include="src\Game\Level.h" />
     <ClInclude Include="src\Game\NPCController.h" />
+    <ClInclude Include="src\Effects\Effects.h" />
     <ClInclude Include="src\Graphics\ConstantBuffer.h" />
     <ClInclude Include="src\Graphics\Mesh.h" />
     <ClInclude Include="src\Graphics\InstancedMesh.h" />

@@ -80,5 +80,8 @@
     <ClInclude Include="src\Game\NPCController.h">
       <Filter>头文件</Filter>
     </ClInclude>
+    <ClInclude Include="src\Effects\Effects.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
   </ItemGroup>
 </Project>

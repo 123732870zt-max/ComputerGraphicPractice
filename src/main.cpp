@@ -18,6 +18,7 @@
 #include "Game/NPCController.h"
 #include <memory>
 #include <random>
+#include "Effects/Effects.h"
 
 struct RuntimeGem
 {
@@ -78,6 +79,21 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
     {
         const char* name, * vs, * ps;
     } kShaders[] = {
+        {
+            "Water",
+            "shaders/WaterVS.hlsl",
+            "shaders/WaterPS.hlsl"
+        },
+        {
+            "Particles",
+            "shaders/ParticleVS.hlsl",
+            "shaders/ParticlePS.hlsl"
+        },
+        {
+            "Skybox",
+            "shaders/SkyboxVS.hlsl",
+            "shaders/SkyboxPS.hlsl"
+        },
 
         {
             "SkinnedLit",
@@ -122,6 +138,24 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
         D3D12_INPUT_LAYOUT_DESC lay;
         PSOMode mode;
     } kPSOs[] = {
+        {
+            "Water",
+            "Water",
+            VertexLayoutCache::getStaticLayout(),
+            PSOMode::WaterBlend
+        },
+        {
+            "Particles",
+            "Particles",
+            ParticleSystem::getInputLayout(),
+            PSOMode::ParticleAdditive
+        },
+        {
+            "Skybox",
+            "Skybox",
+            VertexLayoutCache::getStaticLayout(),
+            PSOMode::Skybox
+        },
 
         {
             "SkinnedOpaque",
@@ -241,6 +275,18 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
             "assets/textures/grass_blades_rgba.png",
             nullptr) ||
 
+        !loadMat("particle_glow",
+            "assets/textures/particle_glow.png",
+            nullptr) ||
+
+        !loadMat("sky_day",
+            "assets/textures/sky_day.png",
+            nullptr) ||
+
+        !loadMat("sky_dusk",
+            "assets/textures/sky_dusk.png",
+            nullptr) ||
+
         !loadMat("plain_white", nullptr, nullptr))
     {
         if (shaderErr.empty())
@@ -249,6 +295,22 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
         MessageBoxA(win.hwnd, shaderErr.c_str(), "Texture Error", MB_OK);
         return 4;
     }
+
+    Texture* waterNrm = textures.load(
+        &core,
+        "water_nrm",
+        "assets/textures/water_normal.png",
+        false,
+        &shaderErr);
+
+    if (!waterNrm)
+        return 4;
+
+    materials["water_normal"] =
+        textures.createMaterial(&core, waterNrm);
+
+    if (!materials["water_normal"].valid)
+        return 4;
 
     auto getMat = [&](const std::string& n) -> const Material&
         {
@@ -315,6 +377,14 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
     std::vector<NPCController> npcs;
 
     bool prevLMB = false;
+// Initialise the sky dome and particle buffers
+// 初始化天空球与粒子缓冲区
+    WaterSurface waterPool;
+    ParticleSystem particles;
+    Skybox skybox;
+
+    if (!particles.init(&core) || !skybox.init(&core))
+        return 5;
 
     // Store the level
     // 保存关卡
@@ -360,6 +430,19 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
                 return false;
 
             level = parsed;
+            // Configure the water grid and particle emitter
+            // 配置关卡水面网格与粒子发射器
+            if (!waterPool.init(
+                &core,
+                48, 36,
+                level.waterWidth,
+                level.waterDepth,
+                level.waterPos))
+                return false;
+
+            particles.configure(
+                level.heroRelicPos,
+                level.pointLightColor);
 
             if (!forestPlane.init(&core,
                 level.forestFloorHalfW,
@@ -786,6 +869,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
             level.clearColor.z,
             1.0f);
 
+
+        particles.update(&core, dt, simTime);
 
         core.beginRenderPass();
 
@@ -1310,6 +1395,36 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
                     &getMat("relic_carved"));
             }
         }
+// Draw water, sky and particles
+// 绘制水面、天空与粒子
+        waterPool.draw(
+            &core,
+            psos,
+            shaders,
+            vp,
+            camPos,
+            level.sunDir,
+            level.sunColor,
+            level.skyZenith,
+            level.skyHorizon,
+            getMat("water_normal"),
+            simTime);
+
+        skybox.draw(
+            &core,
+            psos,
+            shaders,
+            view,
+            proj,
+            getMat(level.skyTextureMat));
+
+        particles.draw(
+            &core,
+            psos,
+            shaders,
+            vp,
+            camPos,
+            getMat("particle_glow"));
 
         if (showWire)
         {
@@ -1353,6 +1468,11 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
     core.flushGraphicsQueue();
     gemCache.clear();
     wireBox.release();
+
+    skybox.release();
+    particles.release();
+    waterPool.release();
+
     // Release the shared animated mesh
     // 释放共享动画网格
     trexMesh.release();
