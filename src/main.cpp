@@ -19,6 +19,8 @@
 #include <memory>
 #include <random>
 #include "Effects/Effects.h"
+#include "Graphics/RenderTargets.h"
+#include <cstdio>
 
 struct RuntimeGem
 {
@@ -56,7 +58,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
     // 创建不透明光照管线
     ShaderManager shaders;
     PSOManager psos;
-    psos.useMRT = false;
+    const D3D12_INPUT_LAYOUT_DESC kNoLayout = { NULL, 0 };
 
     std::string shaderErr;
     if (!shaders.load(&core, "LitNormal", "shaders/StaticVS.hlsl",
@@ -79,6 +81,19 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
     {
         const char* name, * vs, * ps;
     } kShaders[] = {
+        // Shadow and post-processing shaders
+
+        { "ShadowStatic", "shaders/StaticVS.hlsl", "" },
+
+        { "ShadowInstanced", "shaders/InstancedVS.hlsl", "" },
+
+        { "ShadowInstancedAlpha", "shaders/InstancedVS.hlsl",
+          "shaders/ShadowAlphaTestPS.hlsl" },
+
+        { "ShadowSkinned", "shaders/SkinnedVS.hlsl", "" },
+
+        { "PostProcess", "shaders/FullscreenVS.hlsl",
+          "shaders/PostProcessPS.hlsl" },
         {
             "Water",
             "shaders/WaterVS.hlsl",
@@ -138,6 +153,24 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
         D3D12_INPUT_LAYOUT_DESC lay;
         PSOMode mode;
     } kPSOs[] = {
+        { "ShadowStatic", "ShadowStatic",
+          VertexLayoutCache::getStaticLayout(),
+          PSOMode::ShadowOpaque },
+
+        { "ShadowInstanced", "ShadowInstanced",
+          VertexLayoutCache::getStaticInstancedLayout(),
+          PSOMode::ShadowOpaque },
+
+        { "ShadowInstancedAlpha", "ShadowInstancedAlpha",
+          VertexLayoutCache::getStaticInstancedLayout(),
+          PSOMode::ShadowAlphaTest },
+
+        { "ShadowSkinned", "ShadowSkinned",
+          VertexLayoutCache::getAnimatedLayout(),
+          PSOMode::ShadowOpaque },
+
+        { "PostProcess", "PostProcess",
+          kNoLayout, PSOMode::PostProcess },
         {
             "Water",
             "Water",
@@ -234,6 +267,11 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
     TextureManager textures;
 
     if (!textures.init(&core))
+        return 4;
+    ShadowMap shadowMap;
+    RenderTarget mrt;
+
+    if (!shadowMap.init(&core) || !mrt.init(&core, width, height))
         return 4;
 
     std::unordered_map<std::string, Material> materials;
@@ -718,6 +756,13 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
 
     Matrix proj = Matrix::perspective(0.1f, 200.0f, (float)width / (float)height, 58.0f);
     float simTime = 0.0f;
+    bool useShd = true;
+
+    Timer rawTimer;
+    FrameLogger logger;
+
+    float fpsAcc = 0.0f;
+    int fpsN = 0;
 
     while (!win.quit)
     {
@@ -744,14 +789,28 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
         if (pressed(VK_F9))
             useMips = !useMips;
 
-        if (win.isKeyDown('1'))
-            mode = 0;
+        if (win.isKeyDown('1')) mode = 0;
+        if (win.isKeyDown('2')) mode = 1;
+        if (win.isKeyDown('3')) mode = 2;
+        if (win.isKeyDown('4')) mode = 3;
 
-        if (win.isKeyDown('2'))
-            mode = 1;
+        if (pressed(VK_F5))
+        {
+            if (logger.recording)
+            {
+                if (!logger.stopAndExportCSV("perf_frames.csv"))
+                    MessageBoxA(win.hwnd,
+                        "Could not export perf_frames.csv",
+                        "Frame Logger",
+                        MB_OK | MB_ICONERROR);
+            }
+            else
+                logger.start();
+        }
 
-        if (win.isKeyDown('3'))
-            mode = 2;
+        if (pressed(VK_F6))
+            useShd = !useShd;
+     
 
         // Reload level 1 with F7 and level 2 with F8
         // 按 F7 重载第一关，按 F8 重载第二关
@@ -854,14 +913,17 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
         const Vec4 ptColP(
             level.pointLightColor, 1.0f);
 
-
-        const Matrix lightVP = Matrix::Identity();
+// Light projection
+// 光源投影
+        const Matrix lightVP =
+            ShadowMap::computeLightVP(level.sunDir);
 
         const Vec4 shdP(
-            0.0f,
+            useShd ? 1.0f : 0.0f,
             0.0020f,
-            1.0f / 2048.0f,
+            1.0f / (float)ShadowMap::kResolution,
             usePOM ? 0.024f : 0.0f);
+       
 
         core.beginFrame(
             level.clearColor.x,
@@ -871,12 +933,189 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
 
 
         particles.update(&core, dt, simTime);
+// Draw static shadow casters
+// 绘制静态物体的阴影
+        int dc = 0;
+
+        if (useShd)
+        {
+            shadowMap.beginPass(&core);
+
+            psos.bind(&core, "ShadowStatic");
+
+            shaders.updateConstantVS(
+                "ShadowStatic",
+                "staticMeshBuffer",
+                "VP",
+                &lightVP);
+
+            auto castS = [&](const Mesh& m, const Matrix& w)
+                {
+                    Matrix id;
+
+                    shaders.updateConstantVS(
+                        "ShadowStatic",
+                        "staticMeshBuffer",
+                        "W",
+                        &w);
+
+                    shaders.updateConstantVS(
+                        "ShadowStatic",
+                        "staticMeshBuffer",
+                        "W_InvTranspose",
+                        &id);
+
+                    shaders.apply(&core, "ShadowStatic");
+
+                    m.draw(&core);
+                    ++dc;
+                };
+
+            for (const auto& p : props)
+                castS(
+                    p.isSphere ? smoothSphere.mesh : unitCube.mesh,
+                    p.world);
+
+            for (const auto& g : gems)
+                for (const auto& sub : g.model->submeshes)
+                    if (!sub.isAlphaTested)
+                        castS(*sub.mesh, g.world);
+
+            castS(unitCube.mesh, heroW);
+
+            // Draw trunk
+
+            if (forestModel && treeInst.instanceCount)
+            {
+                psos.bind(&core, "ShadowInstanced");
+
+                Vec4 nw(simTime, 0, 1.6f, 2.0f);
+
+                shaders.updateConstantVS(
+                    "ShadowInstanced",
+                    "instancedVSBuffer",
+                    "VP",
+                    &lightVP);
+
+                shaders.updateConstantVS(
+                    "ShadowInstanced",
+                    "instancedVSBuffer",
+                    "windParams",
+                    &nw);
+
+                shaders.apply(&core, "ShadowInstanced");
+
+                for (const auto& sub : forestModel->submeshes)
+                {
+                    if (sub.isAlphaTested)
+                        continue;
+
+                    treeInst.drawAllInstanced(
+                        &core, *sub.mesh);
+
+                    ++dc;
+                }
+
+                psos.bind(&core, "ShadowInstancedAlpha");
+
+                Vec4 tw(
+                    simTime,
+                    useInst ? 0.14f : 0.0f,
+                    1.55f,
+                    1.2f);
+
+                shaders.updateConstantVS(
+                    "ShadowInstancedAlpha",
+                    "instancedVSBuffer",
+                    "VP",
+                    &lightVP);
+
+                shaders.updateConstantVS(
+                    "ShadowInstancedAlpha",
+                    "instancedVSBuffer",
+                    "windParams",
+                    &tw);
+
+                for (const auto& sub : forestModel->submeshes)
+                {
+                    if (!sub.isAlphaTested)
+                        continue;
+
+                    shaders.updateTexturePS(
+                        &core,
+                        "ShadowInstancedAlpha",
+                        "albedoTex",
+                        sub.material.heapOffset);
+
+                    shaders.apply(
+                        &core,
+                        "ShadowInstancedAlpha");
+
+                    treeInst.drawAllInstanced(
+                        &core, *sub.mesh);
+
+                    ++dc;
+                }
+            }
+
+            if (!npcs.empty() && hasTRex)
+            {
+                psos.bind(&core, "ShadowSkinned");
+
+                shaders.updateConstantVS(
+                    "ShadowSkinned",
+                    "animatedMeshBuffer",
+                    "VP",
+                    &lightVP);
+
+                for (const auto& n : npcs)
+                {
+                    Matrix w = n.getWorldMatrix(), id;
+
+                    shaders.updateConstantVS(
+                        "ShadowSkinned",
+                        "animatedMeshBuffer",
+                        "W",
+                        &w);
+
+                    shaders.updateConstantVS(
+                        "ShadowSkinned",
+                        "animatedMeshBuffer",
+                        "W_InvTranspose",
+                        &id);
+
+                    shaders.updateConstantVS(
+                        "ShadowSkinned",
+                        "animatedMeshBuffer",
+                        "bones",
+                        n.instance.matrices);
+
+                    shaders.apply(&core, "ShadowSkinned");
+
+                    for (const auto& sub : trexMesh.submeshes)
+                    {
+                        sub.mesh->draw(&core);
+                        ++dc;
+                    }
+                }
+            }
+
+            shadowMap.endPass(&core);
+        }
+
+
+// Bind scene targets and the shadow map
+// 绑定场景渲染目标与阴影贴图
+
+        mrt.beginPass(&core);
 
         core.beginRenderPass();
 
         shaders.updateTexturePS(
-            &core, "LitNormal", "shadowMap",
-            textures.defaultWhite->heapOffset);
+            &core,
+            "LitNormal",
+            "shadowMap",
+            shadowMap.srvHeapOffset);
 
         // Update visible trees and grass
         // 更新当前帧可见的松树与草丛
@@ -972,6 +1211,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
                 shaders.apply(&core, "LitNormal");
 
                 m.draw(&core);
+
+                ++dc;
             };
 
 
@@ -1126,6 +1367,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
                                 "LitNormalAlphaTest");
 
                             s.mesh->draw(&core);
+
+                            ++dc;
                         }
                     }
                 }
@@ -1173,6 +1416,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
                 treeInst.drawInstanced(
                     &core,
                     *s.mesh);
+
+                if (treeInst.visibleCount) ++dc;
             }
         }
         else if (forestModel)
@@ -1245,6 +1490,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
                         "LitNormalAlphaTest");
 
                     s.mesh->draw(&core);
+
+                    ++dc;
                 }
             }
         }
@@ -1294,6 +1541,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
                 treeInst.drawInstanced(
                     &core,
                     *s.mesh);
+
+                if (treeInst.visibleCount) ++dc;
             }
         }
 
@@ -1325,6 +1574,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
             grassInst.drawInstanced(
                 &core,
                 grassTuft.mesh);
+
+            if (grassInst.visibleCount) ++dc;
         }
 
         // Draw skinned characters
@@ -1393,6 +1644,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
                     shaders,
                     "SkinnedLit",
                     &getMat("relic_carved"));
+
+                dc += static_cast<int>(trexMesh.submeshes.size());
             }
         }
 // Draw water, sky and particles
@@ -1426,6 +1679,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
             camPos,
             getMat("particle_glow"));
 
+        dc += 3;
+
         if (showWire)
         {
             psos.bind(&core, "DebugWireframe");
@@ -1438,6 +1693,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
 
                 wireBox.drawBox(&core, shaders,
                     c.worldBox, vp, color);
+
+                ++dc;
             }
 
             // Draw NPC bounds
@@ -1450,6 +1707,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
                     n.getWorldAABB(),
                     vp,
                     Vec4(0.2f, 0.85f, 1, 1));
+
+                ++dc;
             }
 
             AABB playerBox = AABB::fromFeet(
@@ -1457,9 +1716,92 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
 
             wireBox.drawBox(&core, shaders,
                 playerBox, vp, Vec4(1.0f, 1.0f, 0.0f, 1.0f));
+
+            ++dc;
         }
 
+// Post-process the scene with a fullscreen triangle
+// 使用全屏三角形处理场景画面
+
+        mrt.endPass(&core);
+
+        core.beginRenderPass();
+
+        psos.bind(&core, "PostProcess");
+
+        Vec4 postP(
+            (float)mode,
+            1.0f / width,
+            1.0f / height,
+            0.70f);
+
+        shaders.updateTexturePS(
+            &core,
+            "PostProcess",
+            "colourTex",
+            mrt.srvHeapOffset);
+
+        shaders.updateConstantPS(
+            "PostProcess",
+            "postProcessBuffer",
+            "postParams",
+            &postP);
+
+        shaders.apply(&core, "PostProcess");
+
+        core.getCommandList()->IASetPrimitiveTopology(
+            D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+
+        core.getCommandList()->DrawInstanced(3, 1, 0, 0);
+
+        ++dc;
         core.finishFrame();
+
+
+
+// Record frame times and update the window title
+// 记录帧耗时并更新窗口标题
+
+        float rawDt = rawTimer.dt(10.0f);
+
+        logger.record(rawDt, dc);
+
+        fpsAcc += rawDt;
+        ++fpsN;
+
+        if (fpsAcc >= 0.5f)
+        {
+            float fps = (float)fpsN / fpsAcc;
+
+            char buf[256];
+
+            std::snprintf(
+                buf,
+                sizeof(buf),
+                "ComputerGraphicGameProject [%s] | %.0f FPS (%.2f ms) | DC %d"
+                " | Mode %d | Shd[F6] %s | Inst[F4] %s | Cull[F10] %s (%u/%u)%s",
+
+                level.name.c_str(),
+
+                fps,
+                1000.0f / fps,
+                dc,
+                mode + 1,
+
+                useShd ? "ON" : "OFF",
+                useInst ? "ON" : "OFF",
+                useCull ? "ON" : "OFF",
+
+                treeInst.visibleCount,
+                treeInst.instanceCount,
+
+                logger.recording ? " | REC[F5]" : "");
+
+            SetWindowTextA(win.hwnd, buf);
+
+            fpsAcc = 0.0f;
+            fpsN = 0;
+        }
     }
 
     // Release scene resources
@@ -1490,6 +1832,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
     forestPlane.release();
 
     textures.release();
+    mrt.release();
+    shadowMap.release();
     psos.release();
     shaders.release();
     core.shutdown();
