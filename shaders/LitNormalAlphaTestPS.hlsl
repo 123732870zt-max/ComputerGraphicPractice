@@ -22,6 +22,7 @@ cbuffer materialBuffer : register(b0)
     float4 pointLightColor;
     float4x4 lightVP;
     float4 shadowParams;
+    float foliageClipRadius;
 };
 
 // Pixel shader inputs, outputs and MIP sampling
@@ -119,6 +120,14 @@ PSOutput PS(PS_INPUT input)
     if (tex.a < 0.5f)
     {
         discard;
+    }
+    if (foliageClipRadius > 0.0f)
+    {
+        float3 offset = input.WorldPos - cameraPos.xyz;
+
+        if (dot(offset, offset) <
+        foliageClipRadius * foliageClipRadius)
+            discard;
     }
 
     // Normal mapping and debug views

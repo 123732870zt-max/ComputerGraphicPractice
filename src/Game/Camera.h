@@ -39,7 +39,18 @@ public:
 
     void update(Window& win, CollisionWorld& col, float dt)
     {
-        if (win.mouseButtons[1]) { yaw += win.mouseDeltaX * 0.0032f; pitch = CGMath::Clamp(pitch - win.mouseDeltaY * 0.0032f, -1.48f, 1.48f); }
+        // Turn the camera with relative mouse motion
+        // 使用鼠标相对位移转动相机
+        if (win.mouseLook)
+        {
+            yaw += win.mouseDeltaX * 0.0032f;
+
+            pitch = CGMath::Clamp(
+                pitch - win.mouseDeltaY * 0.0032f,
+                -1.48f,
+                1.48f);
+        }
+
         win.resetMouseDelta();
         if (win.isKeyDown(VK_LEFT))  yaw -= 1.9f * dt;
         if (win.isKeyDown(VK_RIGHT)) yaw += 1.9f * dt;

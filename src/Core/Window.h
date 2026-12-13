@@ -27,6 +27,9 @@ public:
     bool mouseButtons[3] = {};
     int mouseDeltaX = 0;
     int mouseDeltaY = 0;
+    bool mouseLook = false;
+    bool rawReady = false;
+    RECT lookBounds{};
     bool hasPrevMouse = false;
     bool quit = false;
 
@@ -37,6 +40,9 @@ public:
     void processMessages();
     void updateMouse(int x, int y);
     void resetMouseDelta();
+    void releaseLook();
+    void syncLook();
+    void readMouse(const RAWMOUSE& mouse);
     bool isKeyDown(int vk) const { return vk >= 0 && vk < 256 && keys[vk]; }
 };
 

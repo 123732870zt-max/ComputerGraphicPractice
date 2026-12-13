@@ -607,11 +607,13 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
                         * Matrix::scaling(
                             s * level.forestGemBaseScale));
 
-                    if (std::fabs(x) < 25 &&
-                        std::fabs(z) < 25)
-                    {
-                        float r = 0.42f * s;
+                    const float r = 0.42f * s;
 
+                    if (x + r >= collision.minX &&
+                        x - r <= collision.maxX &&
+                        z + r >= collision.minZ &&
+                        z - r <= collision.maxZ)
+                    {
                         collision.addCollider({
                             { x - r, 0, z - r },
                             { x + r, 3.5f * s, z + r }
@@ -767,7 +769,9 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
     while (!win.quit)
     {
         win.processMessages();
-        if (win.keys[VK_ESCAPE])
+        // Stop before drawing another frame
+        // 收到退出请求后停止绘制下一帧
+        if (win.quit || win.keys[VK_ESCAPE])
             break;
 
         float dt = timer.dt();
@@ -1188,6 +1192,19 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
                 shaders.updateConstantPS(
                     sh, "materialBuffer", "shadowParams", &shdP);
             };
+        const float pineClipRadius =
+            camera.thirdPerson ? 4.0f : 0.0f;
+
+        auto setFoliageClip = [&shaders](
+            const char* sh,
+            float radius)
+            {
+                shaders.updateConstantPS(
+                    sh,
+                    "materialBuffer",
+                    "foliageClipRadius",
+                    &radius);
+            };
 
         auto drawStatic = [&](const Mesh& m,
             const Matrix& w,
@@ -1361,6 +1378,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
                                 1,
                                 0.15f,
                                 1.0f);
+                            setFoliageClip("LitNormalAlphaTest", 0.0f);
 
                             shaders.apply(
                                 &core,
@@ -1463,6 +1481,9 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
                     1,
                     0.15f,
                     1.0f);
+                setFoliageClip(
+                    "LitNormalAlphaTest",
+                    pineClipRadius);
 
                 for (unsigned int i :
                 treeInst.visibleIndices)
@@ -1533,6 +1554,9 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
                     1,
                     0.15f,
                     1.0f);
+                setFoliageClip(
+                    "InstancedAlphaTest",
+                    pineClipRadius);
 
                 shaders.apply(
                     &core,
@@ -1566,6 +1590,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
                 1,
                 0.10f,
                 1.0f);
+            setFoliageClip("InstancedAlphaTest", 0.0f);
 
             shaders.apply(
                 &core,
