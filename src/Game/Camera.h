@@ -15,7 +15,21 @@ public:
     Vec3 playerPos = Vec3(0, 0, -11);
     float yaw = 0.0f, pitch = -0.08f;
 
-    void setSpawn(const Vec3& p, float y, float pi) { playerPos = p; yaw = y; pitch = CGMath::Clamp(pi, -1.48f, 1.48f); }
+    float verticalSpeed = 0.0f;
+    bool grounded = true;
+    bool prevSpace = false;
+
+    void setSpawn(const Vec3& p, float y, float pi)
+    {
+        playerPos = p;
+        yaw = y;
+        pitch = CGMath::Clamp(pi, -1.48f, 1.48f);
+
+        verticalSpeed = 0.0f;
+        grounded = true;
+        prevSpace = true;
+    }
+
     void cycleMode() { thirdPerson = !thirdPerson; }
     const char* getModeName() const { return thirdPerson ? "ThirdPerson" : "FirstPerson"; }
 
@@ -32,6 +46,18 @@ public:
         if (win.isKeyDown(VK_UP))    pitch = CGMath::Clamp(pitch + 1.3f * dt, -1.48f, 1.48f);
         if (win.isKeyDown(VK_DOWN))  pitch = CGMath::Clamp(pitch - 1.3f * dt, -1.48f, 1.48f);
 
+        // Jump once per key press
+        // 每次按下空格只起跳一次
+        const bool spaceDown = win.isKeyDown(VK_SPACE);
+
+        if (spaceDown && !prevSpace && grounded)
+        {
+            verticalSpeed = 8.0f;
+            grounded = false;
+        }
+
+        prevSpace = spaceDown;
+
         Vec3 dir;
         if (win.isKeyDown('W')) dir += getFlatForward();
         if (win.isKeyDown('S')) dir -= getFlatForward();
@@ -42,6 +68,55 @@ public:
             float spd = 6.5f * (win.isKeyDown(VK_SHIFT) ? 1.75f : 1.0f);
             playerPos = col.resolveMove(playerPos, dir.normalize() * (spd * dt), 0.45f, 1.80f);
         }
+
+        const float oldY = playerPos.y;
+
+        verticalSpeed -= 20.0f * dt;
+
+        const float nextY = oldY + verticalSpeed * dt;
+
+        // Land on the floor or the highest platform below
+        // 落到地面或脚下最高的平台上
+        float floorY = 0.0f;
+
+        if (verticalSpeed <= 0.0f)
+        {
+            const AABB player = AABB::fromFeet(
+                playerPos, 0.45f, 1.80f);
+
+            for (const auto& c : col.colliders)
+            {
+                const AABB& box = c.worldBox;
+
+                bool overlapX =
+                    player.max.x > box.min.x &&
+                    player.min.x < box.max.x;
+
+                bool overlapZ =
+                    player.max.z > box.min.z &&
+                    player.min.z < box.max.z;
+
+                if (overlapX && overlapZ && oldY >= box.max.y)
+                {
+                    floorY = std::max(
+                        floorY, box.max.y + 0.001f);
+                }
+            }
+        }
+
+        grounded = verticalSpeed <= 0.0f &&
+            nextY <= floorY;
+
+        if (grounded)
+        {
+            playerPos.y = floorY;
+            verticalSpeed = 0.0f;
+        }
+        else
+        {
+            playerPos.y = nextY;
+        }
+
     }
 
     Vec3 getCameraPosition(const CollisionWorld* col = nullptr) const
@@ -57,6 +132,7 @@ public:
             dst.x = CGMath::Clamp(dst.x, col->minX + 0.35f, col->maxX - 0.35f);
             dst.z = CGMath::Clamp(dst.z, col->minZ + 0.35f, col->maxZ - 0.35f);
         }
+
         return dst;
     }
 

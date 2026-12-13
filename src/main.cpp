@@ -15,6 +15,7 @@
 #include <vector>
 #include "Graphics/InstancedMesh.h"
 #include "Graphics/GEMModels.h"
+#include "Game/NPCController.h"
 #include <memory>
 #include <random>
 
@@ -77,6 +78,12 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
     {
         const char* name, * vs, * ps;
     } kShaders[] = {
+
+        {
+            "SkinnedLit",
+            "shaders/SkinnedVS.hlsl",
+            "shaders/LitNormalPS.hlsl"
+        },
         {
             "LitNormalAlphaTest",
             "shaders/StaticVS.hlsl",
@@ -115,6 +122,13 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
         D3D12_INPUT_LAYOUT_DESC lay;
         PSOMode mode;
     } kPSOs[] = {
+
+        {
+            "SkinnedOpaque",
+            "SkinnedLit",
+            VertexLayoutCache::getAnimatedLayout(),
+            PSOMode::Opaque
+        },
         {
             "StaticAlphaTest",
             "LitNormalAlphaTest",
@@ -290,6 +304,17 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
     bool useInst = true;
 
     bool useCull = true;
+
+    // Load the shared mesh and store NPC instances
+    // 加载共享网格并保存角色实例
+    AnimatedMesh trexMesh;
+
+    bool hasTRex = trexMesh.loadFromGEM(
+        &core, textures, "assets/models/TRex/TRex.gem");
+
+    std::vector<NPCController> npcs;
+
+    bool prevLMB = false;
 
     // Store the level
     // 保存关卡
@@ -572,6 +597,29 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
                 0.40f))
                 return false;
 
+            // Spawn stationary NPCs
+            // 按关卡数据生成固定角色
+            npcs.clear();
+
+            if (hasTRex)
+            {
+                for (const auto& nd : level.npcs)
+                {
+                    NPCController n;
+
+                    n.scale = nd.scale;
+                    n.attackRadius = nd.attackRadius;
+                    n.interactRadius = nd.interactRadius;
+
+                    n.init(
+                        trexMesh,
+                        nd.position,
+                        nd.yawDeg * CGMath::DEG2RAD);
+
+                    npcs.push_back(n);
+                }
+            }
+
             camera.setSpawn(
                 level.playerSpawnPos,
                 level.playerSpawnYaw,
@@ -631,7 +679,48 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
             loadLevel("levels/level2.lvl");
 
 
+        // Reset the player and NPCs
+        // 重置玩家与角色
+        if (pressed('R'))
+        {
+            camera.setSpawn(
+                level.playerSpawnPos,
+                level.playerSpawnYaw,
+                level.playerSpawnPitch);
+
+            collision.resetHitFlags();
+
+            for (auto& n : npcs)
+                n.reset();
+        }
+
         camera.update(win, collision, dt);
+
+        // Handle interaction and update NPC animations
+        // 处理交互并更新角色动画
+        bool eKey = pressed('E');
+
+        bool lmb = win.mouseButtons[0] && !prevLMB;
+
+        prevLMB = win.mouseButtons[0];
+
+        if (eKey || lmb)
+        {
+            Vec3 cp = camera.getCameraPosition(&collision);
+
+            for (auto& n : npcs)
+            {
+                n.triggerInteraction(
+                    camera.playerPos,
+                    cp,
+                    camera.getForward(),
+                    lmb && !eKey,
+                    &collision);
+            }
+        }
+
+        for (auto& n : npcs)
+            n.update(dt, camera.playerPos);
 
         const Matrix view = camera.getViewMatrix(&collision);
         const Matrix vp = proj * view;
@@ -1153,6 +1242,75 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
                 grassTuft.mesh);
         }
 
+        // Draw skinned characters
+        // 绘制蒙皮角色
+        if (!npcs.empty() && hasTRex)
+        {
+            psos.bind(&core, "SkinnedOpaque");
+
+            shaders.updateConstantVS(
+                "SkinnedLit",
+                "animatedMeshBuffer",
+                "VP",
+                &vp);
+
+            for (const auto& n : npcs)
+            {
+                AABB cb = n.getWorldAABB();
+
+                cb.min -= Vec3(2.8f, 0.2f, 2.8f);
+                cb.max += Vec3(2.8f, 1.2f, 2.8f);
+
+                if (useCull && !frustum.intersectsAABB(cb))
+                    continue;
+
+                Matrix w = n.getWorldMatrix();
+
+                Matrix invT = w.invert().transpose();
+
+                float f = n.hitFlashTimer / 0.45f;
+
+                shaders.updateConstantVS(
+                    "SkinnedLit",
+                    "animatedMeshBuffer",
+                    "W",
+                    &w);
+
+                shaders.updateConstantVS(
+                    "SkinnedLit",
+                    "animatedMeshBuffer",
+                    "W_InvTranspose",
+                    &invT);
+
+                shaders.updateConstantVS(
+                    "SkinnedLit",
+                    "animatedMeshBuffer",
+                    "bones",
+                    n.instance.matrices);
+
+                setLit(
+                    "SkinnedLit",
+                    getMat("relic_carved"),
+                    {
+                        1 + f * 1.1f,
+                        1 + f * 0.75f,
+                        1 + f * 0.35f,
+                        40
+                    },
+                    1,
+                    0.55f,
+                    1.25f);
+
+                shaders.apply(&core, "SkinnedLit");
+
+                trexMesh.draw(
+                    &core,
+                    shaders,
+                    "SkinnedLit",
+                    &getMat("relic_carved"));
+            }
+        }
+
         if (showWire)
         {
             psos.bind(&core, "DebugWireframe");
@@ -1167,6 +1325,18 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
                     c.worldBox, vp, color);
             }
 
+            // Draw NPC bounds
+            // 绘制角色包围盒
+            for (const auto& n : npcs)
+            {
+                wireBox.drawBox(
+                    &core,
+                    shaders,
+                    n.getWorldAABB(),
+                    vp,
+                    Vec4(0.2f, 0.85f, 1, 1));
+            }
+
             AABB playerBox = AABB::fromFeet(
                 camera.playerPos, 0.45f, 1.80f);
 
@@ -1177,12 +1347,15 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
         core.finishFrame();
     }
 
-    // Wait for the GPU and release scene resources
+    // Release scene resources
     // 等待 GPU 完成绘制并释放场景资源
 
     core.flushGraphicsQueue();
     gemCache.clear();
     wireBox.release();
+    // Release the shared animated mesh
+    // 释放共享动画网格
+    trexMesh.release();
 
     // Release instance buffers and the shared grass mesh
     // 释放实例缓冲区和共享草丛网格
@@ -1190,16 +1363,11 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
     grassInst.release();
     treeInst.release();
     grassTuft.release();
-    // Release both shared meshes and both floors
-    // 释放两个共用网格和两层地面
 
     smoothSphere.release();
     unitCube.release();
     courtyardPlane.release();
     forestPlane.release();
-
-    // Release textures after GPU completion
-    // 等待 GPU 完成后释放纹理
 
     textures.release();
     psos.release();
